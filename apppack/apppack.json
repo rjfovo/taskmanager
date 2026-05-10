@@ -1,0 +1,39 @@
+{
+    "app_id": "com.cutefishos.taskmanager",
+    "app_name": "TaskManager",
+    "version": "1.0.0",
+    "description": "任务管理器 - 类似 Windows 10 任务管理器的系统监控工具，支持进程管理、性能监控、用户管理和服务管理",
+    "author": "CutefishOS Team",
+    "maintainer": "CutefishOS Team <dev@cutefishos.com>",
+    "homepage": "https://github.com/cutefishos/taskmanager",
+    "license": "GPL-3.0",
+    "categories": ["System", "Utility"],
+    "architecture": "x86_64",
+    "format_version": 1,
+    "dependencies": {
+        "packages": [
+            "qt6-base-dev",
+            "qt6-declarative-dev",
+            "libqt6core6",
+            "libqt6gui6",
+            "libqt6qml6",
+            "libqt6quick6",
+            "libc6",
+            "libstdc++6",
+            "libgcc-s1"
+        ],
+        "apppack_tools": ["apppack-installer"]
+    },
+    "install": {
+        "target_dir": "/opt/TaskManager",
+        "create_desktop_entry": true,
+        "create_symlink": true,
+        "symlink_name": "taskmanager",
+        "symlink_target": "/opt/TaskManager/AppRun"
+    },
+    "scripts": {
+        "pre_install": "taskmanager-pre-install.sh",
+        "post_install": "taskmanager-post-install.sh",
+        "post_uninstall": "taskmanager-post-uninstall.sh"
+    }
+}

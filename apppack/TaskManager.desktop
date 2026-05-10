@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=TaskManager
+Name[zh_CN]=任务管理器
+Comment=System task manager similar to Windows 10 Task Manager
+Comment[zh_CN]=类似 Windows 10 任务管理器的系统监控工具
+Exec=taskmanager
+Icon=TaskManager
+Terminal=false
+Type=Application
+Categories=System;Utility;
+StartupNotify=true

@@ -157,6 +157,7 @@ cmd_package() {
     # 准备打包文件：将构建产物复制到 apppack 目录
     echo -e "${YELLOW}[打包] 准备打包文件...${NC}"
     cp "${BUILD_DIR}/bin/taskmanager" "${APPPACK_DIR}/"
+    cp "${BUILD_DIR}/bin/taskmanagerd" "${APPPACK_DIR}/"
 
     echo -e "${GREEN}  ✓ 打包文件准备完成${NC}"
 
@@ -174,6 +175,7 @@ cmd_package() {
 
     # 清理临时复制到 apppack 的文件
     rm -f "${APPPACK_DIR}/taskmanager"
+    rm -f "${APPPACK_DIR}/taskmanagerd"
     echo ""
 
     echo -e "${GREEN}  ✓ TaskManager 打包完成!${NC}"

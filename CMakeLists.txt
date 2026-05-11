@@ -21,29 +21,16 @@ find_package(Qt6 REQUIRED COMPONENTS
 qt_policy(SET QTP0001 NEW)
 qt_policy(SET QTP0004 NEW)
 
-# 源文件
-set(SOURCES
+# ============================================================
+# UI 客户端源文件
+# ============================================================
+set(CLIENT_SOURCES
     src/main.cpp
-    src/processmanager.cpp
-    src/performancemonitor.cpp
-    src/systeminfomanager.cpp
-    src/diskmonitor.cpp
-    src/networkmonitor.cpp
-    src/gpumonitor.cpp
-    src/usermanager.cpp
-    src/servicemanager.cpp
+    src/dbusclient.cpp
 )
 
-# 头文件
-set(HEADERS
-    src/processmanager.h
-    src/performancemonitor.h
-    src/systeminfomanager.h
-    src/diskmonitor.h
-    src/networkmonitor.h
-    src/gpumonitor.h
-    src/usermanager.h
-    src/servicemanager.h
+set(CLIENT_HEADERS
+    src/dbusclient.h
 )
 
 # QML 源文件
@@ -62,13 +49,27 @@ set(QML_SOURCES
     qml/GpuInfoPanel.qml
 )
 
+# ============================================================
+# 守护进程源文件
+# ============================================================
+set(DAEMON_SOURCES
+    src/daemonmain.cpp
+    src/taskmanagerdaemon.cpp
+)
+
+set(DAEMON_HEADERS
+    src/taskmanagerdaemon.h
+)
+
 # 设置可执行文件输出目录到 bin/
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-# 创建可执行目标
+# ============================================================
+# 创建 UI 客户端可执行目标
+# ============================================================
 qt_add_executable(taskmanager
-    ${SOURCES}
-    ${HEADERS}
+    ${CLIENT_SOURCES}
+    ${CLIENT_HEADERS}
 )
 
 target_include_directories(taskmanager PRIVATE
@@ -84,7 +85,7 @@ target_link_libraries(taskmanager PRIVATE
     Qt6::DBus
 )
 
-# 链接 FishUI 库（直接指定路径，避免 Qt5 依赖问题）
+# 链接 FishUI 库
 find_library(FISHUI_LIBRARY FishUI PATHS /usr/lib/x86_64-linux-gnu /usr/lib NO_DEFAULT_PATH)
 if(FISHUI_LIBRARY)
     message(STATUS "Found FishUI library: ${FISHUI_LIBRARY}")
@@ -100,9 +101,32 @@ qt_add_qml_module(taskmanager
     QML_FILES ${QML_SOURCES}
 )
 
+# ============================================================
+# 创建守护进程可执行目标
+# ============================================================
+qt_add_executable(taskmanagerd
+    ${DAEMON_SOURCES}
+    ${DAEMON_HEADERS}
+)
+
+target_include_directories(taskmanagerd PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(taskmanagerd PRIVATE
+    Qt6::Core
+    Qt6::DBus
+)
+
+# ============================================================
 # 安装
+# ============================================================
 install(TARGETS taskmanager
     BUNDLE DESTINATION .
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(TARGETS taskmanagerd
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )

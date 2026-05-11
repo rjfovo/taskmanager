@@ -1,16 +1,23 @@
 #!/bin/bash
 # TaskManager - 任务管理器启动脚本
 # 类似 Windows 10 任务管理器的系统监控工具
+#
+# 权限架构:
+#   taskmanagerd (守护进程) - 以 root 权限运行，通过 systemd 服务管理（开机自启）
+#   taskmanager (UI 客户端) - 以普通用户权限运行
+#
+# 数据通过 D-Bus system bus 在守护进程和 UI 之间传递
+# 守护进程由 systemd 在系统启动时自动启动，无需在此启动
 
 APPDIR="$(dirname "$(readlink -f "$0")")"
 
-# 检查程序
+# 检查 UI 客户端程序
 CLIENT_BIN="$APPDIR/taskmanager"
 if [ ! -f "$CLIENT_BIN" ]; then
     echo "错误: 未找到 taskmanager 程序"
-    echo "请先编译: cd $APPDIR && mkdir -p build && cd build && cmake .. && make"
+    echo "请重新安装 TaskManager"
     exit 1
 fi
 
-# 启动任务管理器
+# 启动任务管理器 UI 客户端（普通用户权限）
 exec "$CLIENT_BIN"

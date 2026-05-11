@@ -7,14 +7,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
-#include "processmanager.h"
-#include "performancemonitor.h"
-#include "systeminfomanager.h"
-#include "diskmonitor.h"
-#include "networkmonitor.h"
-#include "gpumonitor.h"
-#include "usermanager.h"
-#include "servicemanager.h"
+#include "dbusclient.h"
 
 int main(int argc, char *argv[])
 {
@@ -39,24 +32,10 @@ int main(int argc, char *argv[])
     // 创建 QML 引擎
     QQmlApplicationEngine engine;
 
-    // 创建并注册 C++ 对象到 QML
-    ProcessManager *processManager = new ProcessManager(&engine);
-    PerformanceMonitor *performanceMonitor = new PerformanceMonitor(&engine);
-    SystemInfoManager *systemInfoManager = new SystemInfoManager(&engine);
-    DiskMonitor *diskMonitor = new DiskMonitor(&engine);
-    NetworkMonitor *networkMonitor = new NetworkMonitor(&engine);
-    GpuMonitor *gpuMonitor = new GpuMonitor(&engine);
-    UserManager *userManager = new UserManager(&engine);
-    ServiceManager *serviceManager = new ServiceManager(&engine);
+    // 创建 D-Bus 客户端（通过 D-Bus 与 taskmanagerd 守护进程通信）
+    DBusClient *dbusClient = new DBusClient(&engine);
 
-    engine.rootContext()->setContextProperty("processManager", processManager);
-    engine.rootContext()->setContextProperty("performanceMonitor", performanceMonitor);
-    engine.rootContext()->setContextProperty("systemInfo", systemInfoManager);
-    engine.rootContext()->setContextProperty("diskMonitor", diskMonitor);
-    engine.rootContext()->setContextProperty("networkMonitor", networkMonitor);
-    engine.rootContext()->setContextProperty("gpuMonitor", gpuMonitor);
-    engine.rootContext()->setContextProperty("userManager", userManager);
-    engine.rootContext()->setContextProperty("serviceManager", serviceManager);
+    engine.rootContext()->setContextProperty("processManager", dbusClient);
 
     // 加载 QML 主文件
     const QUrl url(QStringLiteral("qrc:/qt/qml/taskmanager/qml/main.qml"));

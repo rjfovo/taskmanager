@@ -5,12 +5,38 @@ import FishUI 1.0 as FishUI
 
 Rectangle {
     id: root
-    property var networkMonitor
+    property var dbusClient
 
     color: FishUI.Theme.secondBackgroundColor
     radius: FishUI.Theme.mediumRadius
     border.color: FishUI.Theme.darkMode ? "#333333" : "#E0E0E0"
     border.width: 1
+
+    property var netInfoData: []
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!dbusClient) return
+            try {
+                var infoStr = dbusClient.getNetworkInfo()
+                if (infoStr && infoStr !== "[]") {
+                    netInfoData = JSON.parse(infoStr)
+                }
+            } catch (e) {
+                console.log("Error parsing network info:", e)
+            }
+        }
+    }
+
+    function formatSpeed(bytesPerSec) {
+        if (!bytesPerSec) return "0 B/s"
+        if (bytesPerSec < 1024) return bytesPerSec.toFixed(1) + " B/s"
+        if (bytesPerSec < 1048576) return (bytesPerSec / 1024).toFixed(1) + " KB/s"
+        return (bytesPerSec / 1048576).toFixed(1) + " MB/s"
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -26,60 +52,95 @@ Rectangle {
 
         Item { height: 4 }
 
-        ColumnLayout {
+        // 总速度
+        RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: 16
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 16
-
-                ColumnLayout {
-                    spacing: 2
-                    Label {
-                        text: qsTr("下载速度:")
-                        color: FishUI.Theme.disabledTextColor
-                        font.pixelSize: 11
-                    }
-                    Label {
-                        text: {
-                            if (!networkMonitor) return "0 B/s"
-                            var val = networkMonitor.downloadSpeed || 0
-                            if (val < 1024) return val.toFixed(1) + " B/s"
-                            if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                            return (val / 1048576).toFixed(1) + " MB/s"
-                        }
-                        color: FishUI.Theme.blueColor
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
+            ColumnLayout {
+                spacing: 2
+                Label {
+                    text: qsTr("下载速度:")
+                    color: FishUI.Theme.disabledTextColor
+                    font.pixelSize: 11
                 }
-
-                ColumnLayout {
-                    spacing: 2
-                    Label {
-                        text: qsTr("上传速度:")
-                        color: FishUI.Theme.disabledTextColor
-                        font.pixelSize: 11
-                    }
-                    Label {
-                        text: {
-                            if (!networkMonitor) return "0 B/s"
-                            var val = networkMonitor.uploadSpeed || 0
-                            if (val < 1024) return val.toFixed(1) + " B/s"
-                            if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                            return (val / 1048576).toFixed(1) + " MB/s"
-                        }
-                        color: FishUI.Theme.orangeColor
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
+                Label {
+                    text: formatSpeed(dbusClient ? dbusClient.totalNetworkDownloadSpeed : 0)
+                    color: FishUI.Theme.blueColor
+                    font.pixelSize: 14
+                    font.bold: true
                 }
-
-                Item { Layout.fillWidth: true }
             }
 
-            Item { Layout.fillHeight: true }
+            ColumnLayout {
+                spacing: 2
+                Label {
+                    text: qsTr("上传速度:")
+                    color: FishUI.Theme.disabledTextColor
+                    font.pixelSize: 11
+                }
+                Label {
+                    text: formatSpeed(dbusClient ? dbusClient.totalNetworkUploadSpeed : 0)
+                    color: FishUI.Theme.orangeColor
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+        }
+
+        Item { height: 8 }
+
+        // 网络接口列表
+        ListView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: netInfoData.length
+            delegate: Item {
+                height: 50
+                width: parent.width
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.rightMargin: 8
+                    spacing: 4
+
+                    Label {
+                        text: netInfoData[index] ? netInfoData[index].name || "" : ""
+                        color: FishUI.Theme.textColor
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 16
+
+                        Label {
+                            text: qsTr("下载:") + " " + (netInfoData[index] ? formatSpeed(netInfoData[index].downloadSpeed || 0) : "0 B/s")
+                            color: FishUI.Theme.blueColor
+                            font.pixelSize: 11
+                        }
+
+                        Label {
+                            text: qsTr("上传:") + " " + (netInfoData[index] ? formatSpeed(netInfoData[index].uploadSpeed || 0) : "0 B/s")
+                            color: FishUI.Theme.orangeColor
+                            font.pixelSize: 11
+                        }
+
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("无网络接口信息")
+                color: FishUI.Theme.disabledTextColor
+                visible: netInfoData.length === 0
+            }
         }
     }
 }

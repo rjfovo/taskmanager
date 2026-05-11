@@ -5,19 +5,38 @@ import FishUI 1.0 as FishUI
 
 Rectangle {
     id: root
-    property var performanceMonitor
-    property var systemInfo
+    property var dbusClient
 
     color: FishUI.Theme.secondBackgroundColor
     radius: FishUI.Theme.mediumRadius
     border.color: FishUI.Theme.darkMode ? "#333333" : "#E0E0E0"
     border.width: 1
 
-    // 计算内存使用率
-    property double memoryUsagePercent: {
-        if (!systemInfo || !systemInfo.totalMemory) return 0
-        // 从 /proc/meminfo 读取已用内存
-        return systemInfo.totalMemory || 0
+    property var memInfoData: ({})
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!dbusClient) return
+            try {
+                var infoStr = dbusClient.getMemoryInfo()
+                if (infoStr && infoStr !== "[]") {
+                    memInfoData = JSON.parse(infoStr)
+                }
+            } catch (e) {
+                console.log("Error parsing memory info:", e)
+            }
+        }
+    }
+
+    function formatBytes(bytes) {
+        if (!bytes) return "0 GB"
+        if (bytes < 1024) return bytes + " B"
+        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB"
+        if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB"
+        return (bytes / 1073741824).toFixed(1) + " GB"
     }
 
     ColumnLayout {
@@ -52,7 +71,7 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 Label {
-                    text: (systemInfo ? systemInfo.totalMemory || 0 : 0).toFixed(1) + "%"
+                    text: (memInfoData.usage || 0).toFixed(1) + "%"
                     color: FishUI.Theme.greenColor
                     font.pixelSize: 14
                     font.bold: true
@@ -67,7 +86,7 @@ Rectangle {
 
                 Rectangle {
                     height: parent.height
-                    width: parent.width * Math.min((systemInfo ? systemInfo.totalMemory || 0 : 0) / 100.0, 1)
+                    width: parent.width * Math.min((memInfoData.usage || 0) / 100.0, 1)
                     radius: 4
                     color: FishUI.Theme.greenColor
 
@@ -89,25 +108,21 @@ Rectangle {
 
             Label { text: qsTr("总内存"); color: FishUI.Theme.disabledTextColor; font.pixelSize: 11 }
             Label {
-                text: {
-                    if (!systemInfo) return ""
-                    // totalMemory 是百分比，需要从 /proc/meminfo 获取真实值
-                    return qsTr("--")
-                }
+                text: formatBytes(memInfoData.totalMemory || 0)
                 color: FishUI.Theme.textColor
                 font.pixelSize: 11
             }
 
             Label { text: qsTr("已使用"); color: FishUI.Theme.disabledTextColor; font.pixelSize: 11 }
             Label {
-                text: qsTr("--")
+                text: formatBytes((memInfoData.totalMemory || 0) - (memInfoData.availableMemory || 0))
                 color: FishUI.Theme.textColor
                 font.pixelSize: 11
             }
 
             Label { text: qsTr("可用"); color: FishUI.Theme.disabledTextColor; font.pixelSize: 11 }
             Label {
-                text: qsTr("--")
+                text: formatBytes(memInfoData.availableMemory || 0)
                 color: FishUI.Theme.textColor
                 font.pixelSize: 11
             }

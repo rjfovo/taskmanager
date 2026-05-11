@@ -80,21 +80,17 @@ FishUI.Window {
 
             PerformancePage {
                 id: performancePage
-                perfMon: performanceMonitor
-                sysInfo: systemInfo
-                diskMon: diskMonitor
-                netMon: networkMonitor
-                gpuMon: gpuMonitor
+                dbusClient: processManager
             }
 
             UserPage {
                 id: userPage
-                userMgr: userManager
+                dbusClient: processManager
             }
 
             ServicePage {
                 id: servicePage
-                svcMgr: serviceManager
+                dbusClient: processManager
             }
         }
     }

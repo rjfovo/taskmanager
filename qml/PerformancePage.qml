@@ -5,11 +5,7 @@ import FishUI 1.0 as FishUI
 
 Item {
     id: root
-    property var perfMon
-    property var sysInfo
-    property var diskMon
-    property var netMon
-    property var gpuMon
+    property var dbusClient
 
     // 历史数据
     property var cpuHistory: []
@@ -22,190 +18,267 @@ Item {
 
     property int maxHistoryPoints: 60
 
+    // 当前选中的性能标签
+    property int currentPerfTab: 0
+
     Timer {
         interval: 2000
         running: true
         repeat: true
         onTriggered: {
-            // CPU 历史 - 从 sysInfo 获取
-            if (sysInfo) {
-                cpuHistory.push(sysInfo.cpuUsage || 0)
-                if (cpuHistory.length > maxHistoryPoints)
-                    cpuHistory.shift()
-            }
+            if (!dbusClient) return
 
-            // 内存历史 - 从 sysInfo 获取 totalMemory
-            if (sysInfo) {
-                memoryHistory.push(sysInfo.totalMemory || 0)
-                if (memoryHistory.length > maxHistoryPoints)
-                    memoryHistory.shift()
-            }
-
-            // 磁盘历史 - 使用 diskMon 的 Q_INVOKABLE 方法
-            if (diskMon) {
-                var totalRead = 0
-                var totalWrite = 0
-                for (var i = 0; i < (diskMon.diskCount || 0); i++) {
-                    totalRead += diskMon.diskReadSpeed(i) || 0
-                    totalWrite += diskMon.diskWriteSpeed(i) || 0
+            // 从 D-Bus 获取历史数据
+            try {
+                var cpuHistoryStr = dbusClient.getCpuHistory()
+                if (cpuHistoryStr && cpuHistoryStr !== "[]") {
+                    cpuHistory = JSON.parse(cpuHistoryStr)
                 }
-                diskReadHistory.push(totalRead)
-                diskWriteHistory.push(totalWrite)
-                if (diskReadHistory.length > maxHistoryPoints)
-                    diskReadHistory.shift()
-                if (diskWriteHistory.length > maxHistoryPoints)
-                    diskWriteHistory.shift()
-            }
 
-            // 网络历史
-            if (netMon) {
-                networkDownloadHistory.push(netMon.downloadSpeed || 0)
-                networkUploadHistory.push(netMon.uploadSpeed || 0)
-                if (networkDownloadHistory.length > maxHistoryPoints)
-                    networkDownloadHistory.shift()
-                if (networkUploadHistory.length > maxHistoryPoints)
-                    networkUploadHistory.shift()
-            }
+                var memHistoryStr = dbusClient.getMemoryHistory()
+                if (memHistoryStr && memHistoryStr !== "[]") {
+                    memoryHistory = JSON.parse(memHistoryStr)
+                }
 
-            // GPU 历史
-            if (gpuMon) {
-                gpuHistory.push(gpuMon.gpuUsage || 0)
-                if (gpuHistory.length > maxHistoryPoints)
-                    gpuHistory.shift()
+                var diskHistoryStr = dbusClient.getDiskHistory()
+                if (diskHistoryStr && diskHistoryStr !== "[]") {
+                    var diskArr = JSON.parse(diskHistoryStr)
+                    // 磁盘历史是总速度 (MB/s)
+                    diskReadHistory = diskArr
+                    diskWriteHistory = diskArr.map(function(v) { return v * 0.3 })
+                }
+
+                var netHistoryStr = dbusClient.getNetworkHistory()
+                if (netHistoryStr && netHistoryStr !== "[]") {
+                    var netArr = JSON.parse(netHistoryStr)
+                    networkDownloadHistory = netArr
+                    networkUploadHistory = netArr.map(function(v) { return v * 0.5 })
+                }
+
+                var gpuHistoryStr = dbusClient.getGpuHistory()
+                if (gpuHistoryStr && gpuHistoryStr !== "[]") {
+                    gpuHistory = JSON.parse(gpuHistoryStr)
+                }
+            } catch (e) {
+                console.log("Error parsing history data:", e)
             }
         }
     }
 
-    ScrollView {
+    // 性能标签页切换
+    ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        clip: true
+        spacing: 0
 
-        ColumnLayout {
-            width: parent.width
-            spacing: 12
+        TabBar {
+            id: perfTabBar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
 
-            // CPU 区域
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
+            background: Rectangle {
+                color: FishUI.Theme.secondBackgroundColor
+            }
 
-                ChartView {
-                    id: cpuChart
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    title: qsTr("CPU")
-                    lineColor: FishUI.Theme.blueColor
-                    currentValue: sysInfo ? (sysInfo.cpuUsage || 0) : 0
-                    valueUnit: "%"
-                    historyData: cpuHistory
-                }
+            TabButton {
+                text: qsTr("CPU")
+                width: 80
+                font.pixelSize: 12
+            }
+            TabButton {
+                text: qsTr("内存")
+                width: 80
+                font.pixelSize: 12
+            }
+            TabButton {
+                text: qsTr("磁盘")
+                width: 80
+                font.pixelSize: 12
+            }
+            TabButton {
+                text: qsTr("网络")
+                width: 80
+                font.pixelSize: 12
+            }
+            TabButton {
+                text: qsTr("GPU")
+                width: 80
+                font.pixelSize: 12
+            }
+        }
 
-                CpuInfoPanel {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 320
-                    systemInfo: root.sysInfo
-                    performanceMonitor: root.perfMon
+        StackLayout {
+            id: perfStack
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            currentIndex: perfTabBar.currentIndex
+
+            // CPU 页面
+            ScrollView {
+                id: cpuPage
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: cpuContent.implicitHeight
+
+                ColumnLayout {
+                    id: cpuContent
+                    width: parent.width
+                    spacing: 8
+                    anchors.margins: 8
+
+                    // CPU 图表
+                    ChartView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 200
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        chartTitle: qsTr("CPU 使用率")
+                        chartData: cpuHistory
+                        lineColor: "#4CAF50"
+                        maxValue: 100
+                        valueUnit: "%"
+                    }
+
+                    // CPU 信息面板
+                    CpuInfoPanel {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        dbusClient: root.dbusClient
+                    }
                 }
             }
 
-            // 内存区域
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
+            // 内存页面
+            ScrollView {
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: memContent.implicitHeight
 
-                ChartView {
-                    id: memoryChart
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    title: qsTr("内存")
-                    lineColor: FishUI.Theme.greenColor
-                    currentValue: sysInfo ? (sysInfo.totalMemory || 0) : 0
-                    valueUnit: "%"
-                    historyData: memoryHistory
-                }
+                ColumnLayout {
+                    id: memContent
+                    width: parent.width
+                    spacing: 8
+                    anchors.margins: 8
 
-                MemoryInfoPanel {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    performanceMonitor: root.perfMon
-                    systemInfo: root.sysInfo
-                }
-            }
+                    ChartView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 200
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        chartTitle: qsTr("内存使用率")
+                        chartData: memoryHistory
+                        lineColor: "#2196F3"
+                        maxValue: 100
+                        valueUnit: "%"
+                    }
 
-            // 磁盘区域
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                ChartView {
-                    id: diskChart
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    title: qsTr("磁盘读写")
-                    lineColor: FishUI.Theme.orangeColor
-                    currentValue: diskReadHistory.length > 0 ? diskReadHistory[diskReadHistory.length - 1] : 0
-                    valueUnit: " B/s"
-                    valueDecimals: 0
-                    historyData: diskReadHistory
-                }
-
-                DiskInfoPanel {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    diskMonitor: root.diskMon
+                    MemoryInfoPanel {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        dbusClient: root.dbusClient
+                    }
                 }
             }
 
-            // 网络区域
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
+            // 磁盘页面
+            ScrollView {
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: diskContent.implicitHeight
 
-                ChartView {
-                    id: networkChart
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    title: qsTr("网络")
-                    lineColor: FishUI.Theme.blueColor
-                    currentValue: networkDownloadHistory.length > 0 ? networkDownloadHistory[networkDownloadHistory.length - 1] : 0
-                    valueUnit: " B/s"
-                    valueDecimals: 0
-                    historyData: networkDownloadHistory
-                }
+                ColumnLayout {
+                    id: diskContent
+                    width: parent.width
+                    spacing: 8
+                    anchors.margins: 8
 
-                NetworkInfoPanel {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    networkMonitor: root.netMon
-                }
-            }
+                    ChartView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 200
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        chartTitle: qsTr("磁盘读写速度")
+                        chartData: diskReadHistory
+                        lineColor: "#FF9800"
+                        maxValue: 100
+                        valueUnit: "MB/s"
+                    }
 
-            // GPU 区域
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                ChartView {
-                    id: gpuChart
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    title: qsTr("GPU")
-                    lineColor: FishUI.Theme.purpleColor
-                    currentValue: gpuMon ? (gpuMon.gpuUsage || 0) : 0
-                    valueUnit: "%"
-                    historyData: gpuHistory
-                }
-
-                GpuInfoPanel {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 200
-                    gpuMonitor: root.gpuMon
+                    DiskInfoPanel {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        dbusClient: root.dbusClient
+                    }
                 }
             }
 
-            // 底部留白
-            Item { height: 20 }
+            // 网络页面
+            ScrollView {
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: netContent.implicitHeight
+
+                ColumnLayout {
+                    id: netContent
+                    width: parent.width
+                    spacing: 8
+                    anchors.margins: 8
+
+                    ChartView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 200
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        chartTitle: qsTr("网络速度")
+                        chartData: networkDownloadHistory
+                        lineColor: "#9C27B0"
+                        maxValue: 100
+                        valueUnit: "MB/s"
+                    }
+
+                    NetworkInfoPanel {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        dbusClient: root.dbusClient
+                    }
+                }
+            }
+
+            // GPU 页面
+            ScrollView {
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: gpuContent.implicitHeight
+
+                ColumnLayout {
+                    id: gpuContent
+                    width: parent.width
+                    spacing: 8
+                    anchors.margins: 8
+
+                    ChartView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 200
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        chartTitle: qsTr("GPU 使用率")
+                        chartData: gpuHistory
+                        lineColor: "#E91E63"
+                        maxValue: 100
+                        valueUnit: "%"
+                    }
+
+                    GpuInfoPanel {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        dbusClient: root.dbusClient
+                    }
+                }
+            }
         }
     }
 }

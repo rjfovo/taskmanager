@@ -5,12 +5,31 @@ import FishUI 1.0 as FishUI
 
 Rectangle {
     id: root
-    property var gpuMonitor
+    property var dbusClient
 
     color: FishUI.Theme.secondBackgroundColor
     radius: FishUI.Theme.mediumRadius
     border.color: FishUI.Theme.darkMode ? "#333333" : "#E0E0E0"
     border.width: 1
+
+    property var gpuInfoData: ({})
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!dbusClient) return
+            try {
+                var infoStr = dbusClient.getGpuInfo()
+                if (infoStr && infoStr !== "[]") {
+                    gpuInfoData = JSON.parse(infoStr)
+                }
+            } catch (e) {
+                console.log("Error parsing GPU info:", e)
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -44,7 +63,7 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 Label {
-                    text: (gpuMonitor ? gpuMonitor.gpuUsage || 0 : 0).toFixed(1) + "%"
+                    text: (gpuInfoData.usage || 0).toFixed(1) + "%"
                     color: FishUI.Theme.purpleColor
                     font.pixelSize: 14
                     font.bold: true
@@ -59,7 +78,7 @@ Rectangle {
 
                 Rectangle {
                     height: parent.height
-                    width: parent.width * Math.min((gpuMonitor ? gpuMonitor.gpuUsage || 0 : 0) / 100.0, 1)
+                    width: parent.width * Math.min((gpuInfoData.usage || 0) / 100.0, 1)
                     radius: 4
                     color: FishUI.Theme.purpleColor
 
@@ -80,10 +99,19 @@ Rectangle {
             Layout.fillWidth: true
 
             Label { text: qsTr("GPU 名称"); color: FishUI.Theme.disabledTextColor; font.pixelSize: 11 }
-            Label { text: gpuMonitor ? (gpuMonitor.gpuName || qsTr("未知")) : qsTr("未知"); color: FishUI.Theme.textColor; font.pixelSize: 11 }
+            Label { text: gpuInfoData.name || qsTr("未知"); color: FishUI.Theme.textColor; font.pixelSize: 11 }
 
             Label { text: qsTr("显存使用率"); color: FishUI.Theme.disabledTextColor; font.pixelSize: 11 }
-            Label { text: (gpuMonitor ? gpuMonitor.gpuMemoryUsage || 0 : 0).toFixed(1) + "%"; color: FishUI.Theme.textColor; font.pixelSize: 11 }
+            Label {
+                text: {
+                    if (gpuInfoData.memoryTotal && gpuInfoData.memoryTotal > 0) {
+                        return (gpuInfoData.memoryUsed / gpuInfoData.memoryTotal * 100).toFixed(1) + "%"
+                    }
+                    return qsTr("未知")
+                }
+                color: FishUI.Theme.textColor
+                font.pixelSize: 11
+            }
         }
 
         Item { Layout.fillHeight: true }

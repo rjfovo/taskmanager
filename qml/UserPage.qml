@@ -5,7 +5,33 @@ import FishUI 1.0 as FishUI
 
 Item {
     id: root
-    property var userMgr
+    property var dbusClient
+
+    property var userData: []
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!dbusClient) return
+            try {
+                var infoStr = dbusClient.getUsers()
+                if (infoStr && infoStr !== "[]") {
+                    userData = JSON.parse(infoStr)
+                }
+            } catch (e) {
+                console.log("Error parsing user data:", e)
+            }
+        }
+    }
+
+    function formatSpeed(bytesPerSec) {
+        if (!bytesPerSec) return "0 B/s"
+        if (bytesPerSec < 1024) return bytesPerSec.toFixed(1) + " B/s"
+        if (bytesPerSec < 1048576) return (bytesPerSec / 1024).toFixed(1) + " KB/s"
+        return (bytesPerSec / 1048576).toFixed(1) + " MB/s"
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -24,7 +50,7 @@ Item {
                 spacing: 0
 
                 Label { text: qsTr("用户"); Layout.preferredWidth: 150; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
-                Label { text: qsTr("状态"); Layout.preferredWidth: 80; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
+                Label { text: qsTr("进程数"); Layout.preferredWidth: 80; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
                 Label { text: qsTr("CPU"); Layout.preferredWidth: 90; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
                 Label { text: qsTr("内存"); Layout.preferredWidth: 90; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
                 Label { text: qsTr("磁盘"); Layout.preferredWidth: 90; color: FishUI.Theme.disabledTextColor; font.pixelSize: 12 }
@@ -43,7 +69,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: userMgr
+            model: userData.length
             delegate: Rectangle {
                 height: 36
                 width: parent.width
@@ -63,7 +89,7 @@ Item {
 
                     Label {
                         Layout.preferredWidth: 150
-                        text: model.displayName || model.username || ""
+                        text: userData[index] ? userData[index].name || "" : ""
                         color: FishUI.Theme.textColor
                         font.pixelSize: 12
                         font.bold: true
@@ -71,45 +97,35 @@ Item {
 
                     Label {
                         Layout.preferredWidth: 80
-                        text: model.isActive ? qsTr("活跃") : qsTr("非活跃")
-                        color: model.isActive ? FishUI.Theme.greenColor : FishUI.Theme.disabledTextColor
-                        font.pixelSize: 11
-                    }
-
-                    Label {
-                        Layout.preferredWidth: 90
-                        text: (model.cpuUsage || 0).toFixed(1) + "%"
+                        text: userData[index] ? (userData[index].processCount || 0) : 0
                         color: FishUI.Theme.textColor
                         font.pixelSize: 11
                     }
 
                     Label {
                         Layout.preferredWidth: 90
-                        text: (model.memoryUsage || 0).toFixed(1) + "%"
+                        text: (userData[index] ? userData[index].cpuUsage || 0 : 0).toFixed(1) + "%"
                         color: FishUI.Theme.textColor
                         font.pixelSize: 11
                     }
 
                     Label {
                         Layout.preferredWidth: 90
-                        text: {
-                            var val = model.diskUsage || 0
-                            if (val < 1024) return val.toFixed(1) + " B/s"
-                            if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                            return (val / 1048576).toFixed(1) + " MB/s"
-                        }
+                        text: (userData[index] ? userData[index].memoryUsage || 0 : 0).toFixed(1) + "%"
                         color: FishUI.Theme.textColor
                         font.pixelSize: 11
                     }
 
                     Label {
                         Layout.preferredWidth: 90
-                        text: {
-                            var val = model.networkUsage || 0
-                            if (val < 1024) return val.toFixed(1) + " B/s"
-                            if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                            return (val / 1048576).toFixed(1) + " MB/s"
-                        }
+                        text: formatSpeed(userData[index] ? userData[index].diskUsage || 0 : 0)
+                        color: FishUI.Theme.textColor
+                        font.pixelSize: 11
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 90
+                        text: formatSpeed(userData[index] ? userData[index].networkUsage || 0 : 0)
                         color: FishUI.Theme.textColor
                         font.pixelSize: 11
                     }
@@ -137,7 +153,7 @@ Item {
                 anchors.centerIn: parent
                 text: qsTr("正在获取用户信息...")
                 color: FishUI.Theme.disabledTextColor
-                visible: (userMgr ? userMgr.userCount : 0) === 0
+                visible: userData.length === 0
             }
 
             ScrollBar.vertical: ScrollBar { active: true }

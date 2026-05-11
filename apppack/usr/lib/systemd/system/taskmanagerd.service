@@ -1,0 +1,15 @@
+[Unit]
+Description=TaskManager Daemon - System monitoring service for TaskManager
+Documentation=https://github.com/cutefishos/taskmanager
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/TaskManager/taskmanagerd
+Restart=on-failure
+RestartSec=5
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

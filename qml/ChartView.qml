@@ -6,11 +6,14 @@ import FishUI 1.0 as FishUI
 Rectangle {
     id: root
     property string title: ""
+    property string chartTitle: title  // 别名，兼容 PerformancePage
     property color lineColor: FishUI.Theme.blueColor
     property real currentValue: 0
     property string valueUnit: "%"
     property int valueDecimals: 1
     property var historyData: []  // 历史数据数组
+    property var chartData: historyData  // 别名，兼容 PerformancePage
+    property real maxValue: 100  // 最大值
 
     color: FishUI.Theme.secondBackgroundColor
     radius: FishUI.Theme.mediumRadius

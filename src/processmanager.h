@@ -135,10 +135,16 @@ private:
     double m_totalDiskWriteSpeed = 0.0;
     QHash<QString, QPair<long long, long long>> m_prevDiskStats;
 
+    // Per-process disk I/O tracking
+    QHash<int, QPair<long long, long long>> m_prevDiskIO;
+
     // Network stats
     double m_totalNetworkDownloadSpeed = 0.0;
     double m_totalNetworkUploadSpeed = 0.0;
     QHash<QString, QPair<long long, long long>> m_prevNetStats;
+
+    // Per-process network I/O tracking
+    QHash<int, QPair<long long, long long>> m_prevNetIO;
 
     // System totals
     int m_totalThreadCount = 0;

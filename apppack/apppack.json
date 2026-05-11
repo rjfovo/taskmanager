@@ -26,14 +26,14 @@
     },
     "install": {
         "target_dir": "/opt/TaskManager",
-        "create_desktop_entry": true,
+        "create_desktop_entry": "system",
         "create_symlink": true,
         "symlink_name": "taskmanager",
         "symlink_target": "/opt/TaskManager/AppRun"
     },
     "scripts": {
-        "pre_install": "taskmanager-pre-install.sh",
-        "post_install": "taskmanager-post-install.sh",
-        "post_uninstall": "taskmanager-post-uninstall.sh"
+        "pre_install": "apppack-pre-install.sh",
+        "post_install": "apppack-post-install.sh",
+        "post_uninstall": "apppack-post-uninstall.sh"
     }
 }

@@ -5,7 +5,26 @@ import FishUI 1.0 as FishUI
 
 Item {
     id: root
-    property var svcMgr
+    property var dbusClient
+
+    property var serviceData: []
+
+    Timer {
+        interval: 5000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!dbusClient) return
+            try {
+                var infoStr = dbusClient.getServices()
+                if (infoStr && infoStr !== "[]") {
+                    serviceData = JSON.parse(infoStr)
+                }
+            } catch (e) {
+                console.log("Error parsing service data:", e)
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -41,7 +60,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: svcMgr
+            model: serviceData.length
             delegate: Rectangle {
                 height: 36
                 width: parent.width
@@ -61,7 +80,7 @@ Item {
 
                     Label {
                         Layout.preferredWidth: 200
-                        text: model.name || ""
+                        text: serviceData[index] ? serviceData[index].name || "" : ""
                         color: FishUI.Theme.textColor
                         font.pixelSize: 12
                         elide: Text.ElideRight
@@ -69,14 +88,14 @@ Item {
 
                     Label {
                         Layout.preferredWidth: 80
-                        text: model.pid || ""
+                        text: serviceData[index] ? (serviceData[index].pid || "") : ""
                         color: FishUI.Theme.textColor
                         font.pixelSize: 11
                     }
 
                     Label {
                         Layout.preferredWidth: 300
-                        text: model.description || ""
+                        text: serviceData[index] ? serviceData[index].description || "" : ""
                         color: FishUI.Theme.disabledTextColor
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -84,17 +103,12 @@ Item {
 
                     Label {
                         Layout.preferredWidth: 80
-                        text: {
-                            var state = model.status || ""
-                            if (state === "active" || state === "running") return qsTr("运行中")
-                            if (state === "inactive" || state === "dead") return qsTr("已停止")
-                            if (state === "failed") return qsTr("失败")
-                            return state
-                        }
+                        text: serviceData[index] ? serviceData[index].status || "" : ""
                         color: {
-                            var state = model.status || ""
-                            if (state === "active" || state === "running") return FishUI.Theme.greenColor
-                            if (state === "failed") return FishUI.Theme.redColor
+                            if (!serviceData[index]) return FishUI.Theme.disabledTextColor
+                            var state = serviceData[index].status || ""
+                            if (state === "运行中") return FishUI.Theme.greenColor
+                            if (state === "失败") return FishUI.Theme.redColor
                             return FishUI.Theme.disabledTextColor
                         }
                         font.pixelSize: 11
@@ -123,7 +137,7 @@ Item {
                 anchors.centerIn: parent
                 text: qsTr("正在获取服务信息...")
                 color: FishUI.Theme.disabledTextColor
-                visible: (svcMgr ? svcMgr.serviceCount : 0) === 0
+                visible: serviceData.length === 0
             }
 
             ScrollBar.vertical: ScrollBar { active: true }

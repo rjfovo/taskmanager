@@ -82,8 +82,10 @@ void PerformanceMonitor::readMemoryUsage()
     long totalMem = 0;
     long availMem = 0;
 
-    while (!in.atEnd()) {
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) break;
         if (line.startsWith("MemTotal:")) {
             QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
             if (parts.size() >= 2)
@@ -118,8 +120,10 @@ void PerformanceMonitor::readDiskUsage()
     long long totalRead = 0;
     long long totalWrite = 0;
 
-    while (!in.atEnd()) {
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) break;
         QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
         if (parts.size() < 14)
             continue;
@@ -170,8 +174,11 @@ void PerformanceMonitor::readNetworkUsage()
     long long totalRx = 0;
     long long totalTx = 0;
 
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
+        QString line = in.readLine();
+        if (line.isNull()) break;
+        line = line.trimmed();
         QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
         if (parts.size() < 10)
             continue;

@@ -119,7 +119,92 @@ void DBusClient::refreshData()
     QDBusReply<int> handleReply = m_interface->call("getTotalHandleCount");
     if (handleReply.isValid()) m_totalHandleCount = handleReply.value();
 
+    // 刷新后重新应用排序
+    if (!m_sortColumn.isEmpty()) {
+        std::sort(m_processes.begin(), m_processes.end(),
+                  [this](const ProcessData &a, const ProcessData &b) {
+            int cmp = 0;
+            const QString &column = m_sortColumn;
+            if (column == "name") {
+                cmp = QString::localeAwareCompare(a.displayName.isEmpty() ? a.name : a.displayName,
+                                                  b.displayName.isEmpty() ? b.name : b.displayName);
+            } else if (column == "status") {
+                cmp = QString::localeAwareCompare(a.status, b.status);
+            } else if (column == "cpu") {
+                if (a.cpuUsage < b.cpuUsage) cmp = -1;
+                else if (a.cpuUsage > b.cpuUsage) cmp = 1;
+            } else if (column == "memory") {
+                if (a.memoryBytes < b.memoryBytes) cmp = -1;
+                else if (a.memoryBytes > b.memoryBytes) cmp = 1;
+            } else if (column == "disk") {
+                double aDisk = a.diskReadSpeed + a.diskWriteSpeed;
+                double bDisk = b.diskReadSpeed + b.diskWriteSpeed;
+                if (aDisk < bDisk) cmp = -1;
+                else if (aDisk > bDisk) cmp = 1;
+            } else if (column == "network") {
+                double aNet = a.networkDownloadSpeed + a.networkUploadSpeed;
+                double bNet = b.networkDownloadSpeed + b.networkUploadSpeed;
+                if (aNet < bNet) cmp = -1;
+                else if (aNet > bNet) cmp = 1;
+            } else if (column == "pid") {
+                if (a.pid < b.pid) cmp = -1;
+                else if (a.pid > b.pid) cmp = 1;
+            } else if (column == "user") {
+                cmp = QString::localeAwareCompare(a.user, b.user);
+            } else if (column == "threads") {
+                if (a.threadCount < b.threadCount) cmp = -1;
+                else if (a.threadCount > b.threadCount) cmp = 1;
+            }
+            return m_sortAscending ? cmp < 0 : cmp > 0;
+        });
+    }
+
     emit dataChanged();
+}
+
+void DBusClient::sortByColumn(const QString &column, bool ascending)
+{
+    // 保存排序状态，刷新后重新应用
+    m_sortColumn = column;
+    m_sortAscending = ascending;
+
+    std::sort(m_processes.begin(), m_processes.end(),
+              [&column, ascending](const ProcessData &a, const ProcessData &b) {
+        int cmp = 0;
+        if (column == "name") {
+            cmp = QString::localeAwareCompare(a.displayName.isEmpty() ? a.name : a.displayName,
+                                              b.displayName.isEmpty() ? b.name : b.displayName);
+        } else if (column == "status") {
+            cmp = QString::localeAwareCompare(a.status, b.status);
+        } else if (column == "cpu") {
+            if (a.cpuUsage < b.cpuUsage) cmp = -1;
+            else if (a.cpuUsage > b.cpuUsage) cmp = 1;
+        } else if (column == "memory") {
+            if (a.memoryBytes < b.memoryBytes) cmp = -1;
+            else if (a.memoryBytes > b.memoryBytes) cmp = 1;
+        } else if (column == "disk") {
+            double aDisk = a.diskReadSpeed + a.diskWriteSpeed;
+            double bDisk = b.diskReadSpeed + b.diskWriteSpeed;
+            if (aDisk < bDisk) cmp = -1;
+            else if (aDisk > bDisk) cmp = 1;
+        } else if (column == "network") {
+            double aNet = a.networkDownloadSpeed + a.networkUploadSpeed;
+            double bNet = b.networkDownloadSpeed + b.networkUploadSpeed;
+            if (aNet < bNet) cmp = -1;
+            else if (aNet > bNet) cmp = 1;
+        } else if (column == "pid") {
+            if (a.pid < b.pid) cmp = -1;
+            else if (a.pid > b.pid) cmp = 1;
+        } else if (column == "user") {
+            cmp = QString::localeAwareCompare(a.user, b.user);
+        } else if (column == "threads") {
+            if (a.threadCount < b.threadCount) cmp = -1;
+            else if (a.threadCount > b.threadCount) cmp = 1;
+        }
+        return ascending ? cmp < 0 : cmp > 0;
+    });
+    beginResetModel();
+    endResetModel();
 }
 
 int DBusClient::rowCount(const QModelIndex &parent) const

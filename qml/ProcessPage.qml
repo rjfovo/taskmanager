@@ -103,7 +103,9 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     text: {
                         if (!mgr) return "磁盘: 0 B/s"
-                        var val = mgr.totalDiskReadSpeed || 0
+                        var readVal = mgr.totalDiskReadSpeed || 0
+                        var writeVal = mgr.totalDiskWriteSpeed || 0
+                        var val = readVal + writeVal
                         if (val < 1024) return qsTr("磁盘: %1 B/s").arg(val.toFixed(1))
                         if (val < 1048576) return qsTr("磁盘: %1 KB/s").arg((val / 1024).toFixed(1))
                         return qsTr("磁盘: %1 MB/s").arg((val / 1048576).toFixed(1))
@@ -119,7 +121,9 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     text: {
                         if (!mgr) return "网络: 0 B/s"
-                        var val = mgr.totalNetworkDownloadSpeed || 0
+                        var downVal = mgr.totalNetworkDownloadSpeed || 0
+                        var upVal = mgr.totalNetworkUploadSpeed || 0
+                        var val = downVal + upVal
                         if (val < 1024) return qsTr("网络: %1 B/s").arg(val.toFixed(1))
                         if (val < 1048576) return qsTr("网络: %1 KB/s").arg((val / 1024).toFixed(1))
                         return qsTr("网络: %1 MB/s").arg((val / 1048576).toFixed(1))

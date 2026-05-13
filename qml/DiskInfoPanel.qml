@@ -32,18 +32,27 @@ Rectangle {
     }
 
     function formatSpeed(bytesPerSec) {
-        if (!bytesPerSec) return "0 B/s"
-        if (bytesPerSec < 1024) return bytesPerSec.toFixed(1) + " B/s"
-        if (bytesPerSec < 1048576) return (bytesPerSec / 1024).toFixed(1) + " KB/s"
-        return (bytesPerSec / 1048576).toFixed(1) + " MB/s"
+        if (!bytesPerSec) return "0.0 MB/s"
+        var tb = bytesPerSec / 1099511627776
+        if (tb >= 1.0) return tb.toFixed(1) + " TB/s"
+        var gb = bytesPerSec / 1073741824
+        if (gb >= 1.0) return gb.toFixed(1) + " GB/s"
+        var mb = bytesPerSec / 1048576
+        if (mb < 0.1) return "0.0 MB/s"
+        return mb.toFixed(1) + " MB/s"
     }
 
     function formatBytes(bytes) {
         if (!bytes) return "0 GB"
-        if (bytes < 1024) return bytes + " B"
-        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB"
-        if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB"
-        return (bytes / 1073741824).toFixed(1) + " GB"
+        var pb = bytes / 1125899906842624
+        if (pb >= 1.0) return pb.toFixed(1) + " PB"
+        var tb = bytes / 1099511627776
+        if (tb >= 1.0) return tb.toFixed(1) + " TB"
+        var gb = bytes / 1073741824
+        if (gb >= 1.0) return gb.toFixed(1) + " GB"
+        var mb = bytes / 1048576
+        if (mb < 0.1) return "0.0 MB"
+        return mb.toFixed(1) + " MB"
     }
 
     ColumnLayout {

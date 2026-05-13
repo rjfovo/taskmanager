@@ -32,10 +32,13 @@ Rectangle {
     }
 
     function formatSpeed(bytesPerSec) {
-        if (!bytesPerSec) return "0 B/s"
-        if (bytesPerSec < 1024) return bytesPerSec.toFixed(1) + " B/s"
-        if (bytesPerSec < 1048576) return (bytesPerSec / 1024).toFixed(1) + " KB/s"
-        return (bytesPerSec / 1048576).toFixed(1) + " MB/s"
+        if (!bytesPerSec) return "0.0 Mbps"
+        // 转换为 Mbps (1 MB/s = 8 Mbps)
+        var gbps = (bytesPerSec / 1073741824) * 8
+        if (gbps >= 1.0) return gbps.toFixed(1) + " Gbps"
+        var mbps = (bytesPerSec / 1048576) * 8
+        if (mbps < 0.1) return "0.0 Mbps"
+        return mbps.toFixed(1) + " Mbps"
     }
 
     ColumnLayout {

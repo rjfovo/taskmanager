@@ -33,10 +33,15 @@ Rectangle {
 
     function formatBytes(bytes) {
         if (!bytes) return "0 GB"
-        if (bytes < 1024) return bytes + " B"
-        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB"
-        if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB"
-        return (bytes / 1073741824).toFixed(1) + " GB"
+        var pb = bytes / 1125899906842624
+        if (pb >= 1.0) return pb.toFixed(1) + " PB"
+        var tb = bytes / 1099511627776
+        if (tb >= 1.0) return tb.toFixed(1) + " TB"
+        var gb = bytes / 1073741824
+        if (gb >= 1.0) return gb.toFixed(1) + " GB"
+        var mb = bytes / 1048576
+        if (mb < 0.1) return "0.0 MB"
+        return mb.toFixed(1) + " MB"
     }
 
     ColumnLayout {

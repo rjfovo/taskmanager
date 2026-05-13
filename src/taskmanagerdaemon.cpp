@@ -15,6 +15,23 @@
 #include <pwd.h>
 #include <unistd.h>
 
+// 辅助函数：安全读取 /proc 文件的所有行（/proc 虚拟文件系统 size=0，atEnd() 会立即返回 true）
+static QStringList readProcFileLines(const QString &path) {
+    QFile file(path);
+    QStringList lines;
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QByteArray data = file.readAll();
+        file.close();
+        if (!data.isEmpty()) {
+            QTextStream in(&data, QIODevice::ReadOnly);
+            while (!in.atEnd()) {
+                lines.append(in.readLine());
+            }
+        }
+    }
+    return lines;
+}
+
 TaskManagerDaemon::TaskManagerDaemon(QObject *parent)
     : QObject(parent)
 {
@@ -32,10 +49,10 @@ TaskManagerDaemon::TaskManagerDaemon(QObject *parent)
     // 初始化每个核心的 CPU 时间
     m_prevPerCpuTimes.resize(m_cpuCoreCount);
 
-    // 创建定时器，每3秒刷新一次（减少CPU占用）
+    // 创建定时器，每5秒刷新一次（减少CPU占用）
     m_refreshTimer = new QTimer(this);
     connect(m_refreshTimer, &QTimer::timeout, this, &TaskManagerDaemon::refreshAll);
-    m_refreshTimer->start(3000);
+    m_refreshTimer->start(5000);
 
     // 立即刷新一次
     refreshAll();
@@ -70,71 +87,68 @@ bool TaskManagerDaemon::registerService()
 
 void TaskManagerDaemon::refreshAll()
 {
-    readProcStats();
+    // 先读取系统总量信息，再读取进程信息
     readProcMemInfo();
     readProcDiskStats();
     readProcNetStats();
+    readProcStats();
 
     // 获取进程列表
     QList<ProcessInfo> newProcesses;
     m_totalThreadCount = 0;
     m_totalHandleCount = 0;
 
-    // 使用 ps 命令获取进程列表（%cpu 已经由 ps 计算好，避免额外读取 /proc/PID/stat）
+    // 使用 ps 命令获取进程列表（%cpu 已经由 ps 计算好）
+    // 使用 comm 列（进程名）而不是 args，避免解析复杂命令行
     QProcess psProcess;
     psProcess.start("ps", QStringList()
-        << "-eo" << "pid,user,s,%cpu,rss,args"
+        << "-eo" << "pid,user,s,%cpu,rss,comm"
         << "--no-headers"
         << "--sort=-%cpu");
     psProcess.waitForFinished(5000);
     QString psOutput = QString::fromUtf8(psProcess.readAllStandardOutput());
 
+    // 记录日志以便调试
+    QStringList psLines = psOutput.split('\n', Qt::SkipEmptyParts);
+    qInfo() << "ps output lines:" << psLines.size();
+    if (psLines.size() > 0) {
+        qInfo() << "first ps line:" << psLines.first();
+    }
+
     // 缓存图标查找结果，避免对同名进程重复搜索文件系统
     static QHash<QString, QString> iconCache;
 
-    QStringList lines = psOutput.split('\n', Qt::SkipEmptyParts);
-    for (const QString &line : lines) {
+    // 智能判断：只对 CPU > 0.1% 或内存 RSS > 10MB 的进程读取详细信息
+    // 这样既不会漏掉高占用进程，又避免遍历大量空闲进程的 /proc 文件
+    int detailProcessCount = 0;
+    const int MAX_DETAIL_PROCESSES = 100; // 最多读取100个进程的详细信息
+
+    for (const QString &line : psLines) {
         QString trimmed = line.trimmed();
         if (trimmed.isEmpty()) continue;
 
-        // 解析 ps 输出: pid user s %cpu rss args
-        QStringList parts;
-        QString current;
-        bool inArgs = false;
-        for (int i = 0; i < trimmed.length(); ++i) {
-            QChar c = trimmed[i];
-            if (!inArgs && c.isSpace()) {
-                if (!current.isEmpty()) {
-                    parts.append(current);
-                    current.clear();
-                }
-            } else {
-                current += c;
-                if (parts.size() >= 4) {
-                    inArgs = true;
-                }
-            }
+        // 使用 QRegularExpression 分割空白字符
+        QStringList parts = trimmed.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        if (parts.size() < 6) {
+            qWarning() << "ps line parse failed (need 6 fields, got" << parts.size() << "):" << trimmed;
+            continue;
         }
-        if (!current.isEmpty()) {
-            parts.append(current);
-        }
-
-        if (parts.size() < 5) continue;
 
         bool ok;
         int pid = parts[0].toInt(&ok);
-        if (!ok) continue;
+        if (!ok) {
+            qWarning() << "ps line parse failed: invalid pid" << parts[0];
+            continue;
+        }
 
         ProcessInfo info;
         info.pid = pid;
         info.user = parts[1];
         info.status = parts[2];
-        // 使用 ps 的 %cpu 值，不再额外调用 calculateCpuUsage()
         info.cpuUsage = parts[3].toDouble();
 
-        // 获取进程名（从 args 中提取）
-        QString args = parts.mid(4).join(' ');
-        info.name = QFileInfo(args.split(' ').first()).fileName();
+        // 使用 comm 列（第6列）作为进程名
+        info.name = parts[5];
         if (info.name.isEmpty()) {
             info.name = getProcessName(pid);
         }
@@ -145,12 +159,20 @@ void TaskManagerDaemon::refreshAll()
                               && info.user != "systemd" && info.user != "syslog"
                               && !info.user.startsWith("_"));
 
-        // 一次性读取 /proc/PID/status 获取内存、线程、状态等信息
-        QFile statusFile(QString("/proc/%1/status").arg(pid));
-        if (statusFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QTextStream statusIn(&statusFile);
-            while (!statusIn.atEnd()) {
-                QString statusLine = statusIn.readLine();
+        // 智能判断是否需要读取详细信息：
+        // 1. CPU > 0.1% 的进程
+        // 2. 内存 RSS > 10MB 的进程（RSS 列是 kB）
+        // 3. 用户进程优先读取详细信息
+        // 4. 最多读取 MAX_DETAIL_PROCESSES 个
+        long long rssBytes = parts[4].toLongLong() * 1024;
+        bool needsDetails = (info.cpuUsage > 0.1 || rssBytes > 10 * 1024 * 1024 || info.isUserProcess);
+        bool readDetails = needsDetails && (detailProcessCount < MAX_DETAIL_PROCESSES);
+
+        if (readDetails) {
+            detailProcessCount++;
+            // 一次性读取 /proc/PID/status 获取内存、线程、状态等信息
+            QStringList statusLines = readProcFileLines(QString("/proc/%1/status").arg(pid));
+            for (const QString &statusLine : statusLines) {
                 if (statusLine.startsWith("VmRSS:")) {
                     QStringList sp = statusLine.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
                     if (sp.size() >= 2) {
@@ -159,60 +181,70 @@ void TaskManagerDaemon::refreshAll()
                 } else if (statusLine.startsWith("Threads:")) {
                     info.threadCount = statusLine.mid(8).trimmed().toInt();
                     m_totalThreadCount += info.threadCount;
-                } else if (statusLine.startsWith("State:")) {
-                    // 状态已在 ps 中获取，这里可以忽略
                 }
             }
-            statusFile.close();
-        }
-        info.memoryUsage = calculateMemoryUsage(info.memoryBytes);
+            info.memoryUsage = calculateMemoryUsage(info.memoryBytes);
 
-        // 读取进程磁盘 I/O（需要 root 权限）
-        QFile ioFile(QString("/proc/%1/io").arg(pid));
-        if (ioFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QTextStream ioIn(&ioFile);
+            // 读取进程磁盘 I/O（需要 root 权限）
             long long readBytes = 0, writeBytes = 0;
-            while (!ioIn.atEnd()) {
-                QString ioLine = ioIn.readLine();
+            QStringList ioLines = readProcFileLines(QString("/proc/%1/io").arg(pid));
+            for (const QString &ioLine : ioLines) {
                 if (ioLine.startsWith("read_bytes:")) {
                     readBytes = ioLine.mid(11).trimmed().toLongLong();
                 } else if (ioLine.startsWith("write_bytes:")) {
                     writeBytes = ioLine.mid(12).trimmed().toLongLong();
                 }
             }
-            ioFile.close();
+            // 总是保存 prev 值，即使为 0，这样后续才能计算速度
             if (m_prevDiskIO.contains(pid)) {
                 auto prev = m_prevDiskIO[pid];
-                info.diskReadSpeed = (readBytes - prev.first) / 3.0;
-                info.diskWriteSpeed = (writeBytes - prev.second) / 3.0;
+                info.diskReadSpeed = (readBytes - prev.first) / 5.0;
+                info.diskWriteSpeed = (writeBytes - prev.second) / 5.0;
+                if (info.diskReadSpeed < 0) info.diskReadSpeed = 0;
+                if (info.diskWriteSpeed < 0) info.diskWriteSpeed = 0;
             }
             m_prevDiskIO[pid] = qMakePair(readBytes, writeBytes);
-        }
 
-        // 获取句柄数（快速统计 fd 目录条目数）
-        QDir fdDir(QString("/proc/%1/fd").arg(pid));
-        if (fdDir.exists()) {
-            info.handleCount = fdDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size();
-            m_totalHandleCount += info.handleCount;
-        }
+            // 获取句柄数（快速统计 fd 目录条目数）
+            QDir fdDir(QString("/proc/%1/fd").arg(pid));
+            if (fdDir.exists()) {
+                info.handleCount = fdDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size();
+                m_totalHandleCount += info.handleCount;
+            }
 
-        // 获取运行时间（从 /proc/PID/stat 读取）
-        QFile statFile(QString("/proc/%1/stat").arg(pid));
-        if (statFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QString statContent = QString::fromUtf8(statFile.readAll());
-            statFile.close();
-            int closeParen = statContent.lastIndexOf(')');
-            if (closeParen >= 0) {
-                QString after = statContent.mid(closeParen + 2);
-                QStringList statFields = after.split(' ');
-                if (statFields.size() >= 20) {
-                    long long starttime = statFields[19].toLongLong();
-                    long hertz = sysconf(_SC_CLK_TCK);
-                    if (hertz > 0) {
-                        info.uptime = (long long)(m_systemUptime - (double)starttime / hertz);
+            // 获取运行时间（从 /proc/PID/stat 读取）
+            QFile statFile(QString("/proc/%1/stat").arg(pid));
+            if (statFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                QString statContent = QString::fromUtf8(statFile.readAll());
+                statFile.close();
+                int closeParen = statContent.lastIndexOf(')');
+                if (closeParen >= 0) {
+                    QString after = statContent.mid(closeParen + 2);
+                    QStringList statFields = after.split(' ');
+                    if (statFields.size() >= 20) {
+                        long long starttime = statFields[19].toLongLong();
+                        long hertz = sysconf(_SC_CLK_TCK);
+                        if (hertz > 0) {
+                            info.uptime = (long long)(m_systemUptime - (double)starttime / hertz);
+                        }
                     }
                 }
             }
+
+            // 调用 readProcessDetails 获取网络数据
+            readProcessDetails(info);
+        } else {
+            // 对于非详细进程，只保留基本数据
+            // 内存从 ps 的 RSS 列获取（第4列）
+            info.memoryBytes = parts[4].toLongLong() * 1024; // RSS 是 kB
+            info.memoryUsage = calculateMemoryUsage(info.memoryBytes);
+            info.diskReadSpeed = 0.0;
+            info.diskWriteSpeed = 0.0;
+            info.networkDownloadSpeed = 0.0;
+            info.networkUploadSpeed = 0.0;
+            info.threadCount = 0;
+            info.handleCount = 0;
+            info.uptime = 0;
         }
 
         // 从缓存查找图标，避免重复文件系统搜索
@@ -265,8 +297,10 @@ void TaskManagerDaemon::readProcStats()
     QTextStream in(&file);
     int coreIndex = -1;
 
-    while (!in.atEnd()) {
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) break;
 
         if (line.startsWith("cpu ")) {
             // 总 CPU
@@ -345,28 +379,42 @@ void TaskManagerDaemon::readProcStats()
 void TaskManagerDaemon::readProcMemInfo()
 {
     QFile file("/proc/meminfo");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "readProcMemInfo: FAILED to open /proc/meminfo";
         return;
+    }
 
     QTextStream in(&file);
-    while (!in.atEnd()) {
+    long totalMem = 0, availMem = 0;
+    int lineCount = 0;
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) break;
+        lineCount++;
         if (line.startsWith("MemTotal:")) {
             QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
             if (parts.size() >= 2) {
-                m_totalMemory = parts[1].toLong() * 1024; // kB -> bytes
+                totalMem = parts[1].toLong() * 1024; // kB -> bytes
             }
         } else if (line.startsWith("MemAvailable:")) {
             QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
             if (parts.size() >= 2) {
-                m_availableMemory = parts[1].toLong() * 1024;
+                availMem = parts[1].toLong() * 1024;
             }
         }
     }
     file.close();
 
-    if (m_totalMemory > 0) {
+    qInfo() << "readProcMemInfo: read" << lineCount << "lines, totalMem=" << totalMem << "availMem=" << availMem;
+
+    if (totalMem > 0) {
+        m_totalMemory = totalMem;
+        m_availableMemory = availMem;
         m_totalMemoryUsage = 100.0 * (1.0 - (double)m_availableMemory / m_totalMemory);
+        qInfo() << "readProcMemInfo: totalMemory=" << m_totalMemory << "availableMemory=" << m_availableMemory << "usage=" << m_totalMemoryUsage;
+    } else {
+        qWarning() << "readProcMemInfo: FAILED to read MemTotal!";
     }
 }
 
@@ -375,16 +423,20 @@ void TaskManagerDaemon::readProcMemInfo()
 void TaskManagerDaemon::readProcDiskStats()
 {
     QFile file("/proc/diskstats");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "readProcDiskStats: failed to open /proc/diskstats";
         return;
+    }
 
     QTextStream in(&file);
     m_totalDiskReadSpeed = 0.0;
     m_totalDiskWriteSpeed = 0.0;
     m_diskInfos.clear();
 
-    while (!in.atEnd()) {
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) break;
         QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
         if (parts.size() < 14) continue;
 
@@ -407,12 +459,15 @@ void TaskManagerDaemon::readProcDiskStats()
 
         // 计算速度 (bytes/s)
         QString key = deviceName;
+        double readSpeed = 0.0, writeSpeed = 0.0;
         if (m_prevDiskStats.contains(key)) {
             auto prev = m_prevDiskStats[key];
             long long sectorDiff = sectorsRead - prev.first;
             long long writeSectorDiff = sectorsWritten - prev.second;
-            m_totalDiskReadSpeed += sectorDiff * 512.0 / 2.0; // 2秒间隔
-            m_totalDiskWriteSpeed += writeSectorDiff * 512.0 / 2.0;
+            readSpeed = sectorDiff * 512.0 / 5.0; // 5秒间隔
+            writeSpeed = writeSectorDiff * 512.0 / 5.0;
+            m_totalDiskReadSpeed += readSpeed;
+            m_totalDiskWriteSpeed += writeSpeed;
         }
         m_prevDiskStats[key] = qMakePair(sectorsRead, sectorsWritten);
 
@@ -420,20 +475,59 @@ void TaskManagerDaemon::readProcDiskStats()
         DiskInfo diskInfo;
         diskInfo.name = deviceName;
 
-        // 获取挂载点
-        QStorageInfo storage(("/dev/" + deviceName));
-        if (storage.isValid()) {
-            diskInfo.mountPoint = storage.rootPath();
-            diskInfo.totalBytes = storage.bytesTotal();
-            diskInfo.usedBytes = storage.bytesTotal() - storage.bytesAvailable();
+        // 通过 /proc/mounts 查找设备对应的挂载点
+        // 对于 sda（物理磁盘），查找其分区（sda1, sda2等）的挂载点
+        QString mountPoint;
+        QStringList mountsLines = readProcFileLines("/proc/mounts");
+        for (const QString &mountsLine : mountsLines) {
+            QStringList mountsParts = mountsLine.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            if (mountsParts.size() >= 2) {
+                QString devPath = mountsParts[0];
+                // 匹配 /dev/sda, /dev/sda1, /dev/nvme0n1p1 等
+                // 对于物理磁盘（如sda），匹配其分区（如sda1, sda2）
+                if (devPath.startsWith("/dev/" + deviceName)) {
+                    mountPoint = mountsParts[1];
+                    break;
+                }
+            }
         }
 
-        diskInfo.readSpeed = m_totalDiskReadSpeed;
-        diskInfo.writeSpeed = m_totalDiskWriteSpeed;
+        if (!mountPoint.isEmpty()) {
+            QStorageInfo storage(mountPoint);
+            if (storage.isValid()) {
+                diskInfo.mountPoint = storage.rootPath();
+                diskInfo.totalBytes = storage.bytesTotal();
+                diskInfo.usedBytes = storage.bytesTotal() - storage.bytesAvailable();
+            }
+        } else {
+            // 如果通过 /proc/mounts 没找到，尝试直接使用 QStorageInfo
+            const auto volumes = QStorageInfo::mountedVolumes();
+            for (const QStorageInfo &vol : volumes) {
+                if (vol.isValid() && vol.bytesTotal() > 0) {
+                    QString dev = vol.device();
+                    if (dev.startsWith("/dev/" + deviceName)) {
+                        diskInfo.mountPoint = vol.rootPath();
+                        diskInfo.totalBytes = vol.bytesTotal();
+                        diskInfo.usedBytes = vol.bytesTotal() - vol.bytesAvailable();
+                        break;
+                    }
+                }
+            }
+        }
+
+        diskInfo.readSpeed = readSpeed;
+        diskInfo.writeSpeed = writeSpeed;
         m_diskInfos.append(diskInfo);
     }
 
     file.close();
+
+    qInfo() << "readProcDiskStats: found" << m_diskInfos.size() << "disks,"
+            << "totalReadSpeed=" << m_totalDiskReadSpeed
+            << "totalWriteSpeed=" << m_totalDiskWriteSpeed;
+    for (const auto &d : m_diskInfos) {
+        qInfo() << "  disk:" << d.name << "read=" << d.readSpeed << "write=" << d.writeSpeed;
+    }
 }
 
 // ============ 网络统计 ============
@@ -441,8 +535,10 @@ void TaskManagerDaemon::readProcDiskStats()
 void TaskManagerDaemon::readProcNetStats()
 {
     QFile file("/proc/net/dev");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "readProcNetStats: failed to open /proc/net/dev";
         return;
+    }
 
     QTextStream in(&file);
     m_totalNetworkDownloadSpeed = 0.0;
@@ -453,8 +549,11 @@ void TaskManagerDaemon::readProcNetStats()
     in.readLine();
     in.readLine();
 
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
+    // /proc files have size 0, so atEnd() returns true immediately.
+    while (true) {
+        QString line = in.readLine();
+        if (line.isNull()) break;
+        line = line.trimmed();
         if (line.isEmpty()) continue;
 
         // 格式: interface: bytes packets errs drop ...
@@ -473,77 +572,45 @@ void TaskManagerDaemon::readProcNetStats()
         long long rxBytes = parts[0].toLongLong();
         long long txBytes = parts[8].toLongLong();
 
-        // 计算速度
+        // 计算速度 (5秒间隔)
+        double ifaceDownloadSpeed = 0.0, ifaceUploadSpeed = 0.0;
         if (m_prevNetStats.contains(iface)) {
             auto prev = m_prevNetStats[iface];
             long long rxDiff = rxBytes - prev.first;
             long long txDiff = txBytes - prev.second;
-            m_totalNetworkDownloadSpeed += rxDiff / 2.0;
-            m_totalNetworkUploadSpeed += txDiff / 2.0;
+            ifaceDownloadSpeed = rxDiff / 5.0;
+            ifaceUploadSpeed = txDiff / 5.0;
+            m_totalNetworkDownloadSpeed += ifaceDownloadSpeed;
+            m_totalNetworkUploadSpeed += ifaceUploadSpeed;
         }
         m_prevNetStats[iface] = qMakePair(rxBytes, txBytes);
 
         NetInfo netInfo;
         netInfo.name = iface;
-        netInfo.downloadSpeed = m_totalNetworkDownloadSpeed;
-        netInfo.uploadSpeed = m_totalNetworkUploadSpeed;
+        netInfo.downloadSpeed = ifaceDownloadSpeed;
+        netInfo.uploadSpeed = ifaceUploadSpeed;
         m_netInfos.append(netInfo);
     }
 
     file.close();
+
+    qInfo() << "readProcNetStats: found" << m_netInfos.size() << "interfaces,"
+            << "totalDownload=" << m_totalNetworkDownloadSpeed
+            << "totalUpload=" << m_totalNetworkUploadSpeed;
+    for (const auto &n : m_netInfos) {
+        qInfo() << "  iface:" << n.name << "down=" << n.downloadSpeed << "up=" << n.uploadSpeed;
+    }
 }
 
 // ============ 进程详细信息 ============
 
 void TaskManagerDaemon::readProcessDetails(ProcessInfo &info)
 {
-    // 读取 /proc/PID/io (需要 root 权限)
-    QFile ioFile(QString("/proc/%1/io").arg(info.pid));
-    if (ioFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream ioIn(&ioFile);
-        long long readBytes = 0, writeBytes = 0;
-        while (!ioIn.atEnd()) {
-            QString line = ioIn.readLine();
-            if (line.startsWith("read_bytes:")) {
-                readBytes = line.mid(11).trimmed().toLongLong();
-            } else if (line.startsWith("write_bytes:")) {
-                writeBytes = line.mid(12).trimmed().toLongLong();
-            }
-        }
-        ioFile.close();
-
-        // 计算磁盘读写速度
-        if (m_prevDiskIO.contains(info.pid)) {
-            auto prev = m_prevDiskIO[info.pid];
-            info.diskReadSpeed = (readBytes - prev.first) / 2.0;
-            info.diskWriteSpeed = (writeBytes - prev.second) / 2.0;
-        }
-        m_prevDiskIO[info.pid] = qMakePair(readBytes, writeBytes);
-    }
-
-    // 估算网络速度（通过统计 socket 文件描述符）
-    QDir fdDir(QString("/proc/%1/fd").arg(info.pid));
-    if (fdDir.exists()) {
-        QStringList entries = fdDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
-        int socketCount = 0;
-        for (const QString &entry : entries) {
-            QString linkPath = fdDir.absoluteFilePath(entry);
-            QString target = QFile::symLinkTarget(linkPath);
-            if (target.contains("socket:") || target.contains("[0000]")) {
-                socketCount++;
-            }
-        }
-
-        // 通过 socket 数量变化估算网络速度
-        if (m_prevNetIO.contains(info.pid)) {
-            auto prev = m_prevNetIO[info.pid];
-            int socketDiff = socketCount - prev.first;
-            // 每个 socket 估算约 1KB/s 的流量
-            info.networkDownloadSpeed = qMax(0.0, socketDiff * 1024.0 / 2.0);
-            info.networkUploadSpeed = qMax(0.0, socketDiff * 512.0 / 2.0);
-        }
-        m_prevNetIO[info.pid] = qMakePair((long long)socketCount, 0LL);
-    }
+    // 磁盘 I/O 已经在 refreshAll 中读取，这里不再重复读取
+    // 网络速度：Linux 内核不支持按进程统计网络流量，所以每个进程的网络速度设为 0
+    // 系统总网络速度在 readProcNetStats 中计算
+    info.networkDownloadSpeed = 0.0;
+    info.networkUploadSpeed = 0.0;
 }
 
 QString TaskManagerDaemon::getProcessName(int pid)
@@ -559,46 +626,34 @@ QString TaskManagerDaemon::getProcessName(int pid)
 
 QString TaskManagerDaemon::getProcessStatus(int pid)
 {
-    QFile file(QString("/proc/%1/status").arg(pid));
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("State:")) {
-                QString state = line.mid(6).trimmed();
-                file.close();
-                if (state.startsWith("S")) return "睡眠中";
-                if (state.startsWith("R")) return "运行中";
-                if (state.startsWith("D")) return "不可中断";
-                if (state.startsWith("Z")) return "僵尸进程";
-                if (state.startsWith("T")) return "已停止";
-                return state;
-            }
+    QStringList lines = readProcFileLines(QString("/proc/%1/status").arg(pid));
+    for (const QString &line : lines) {
+        if (line.startsWith("State:")) {
+            QString state = line.mid(6).trimmed();
+            if (state.startsWith("S")) return "睡眠中";
+            if (state.startsWith("R")) return "运行中";
+            if (state.startsWith("D")) return "不可中断";
+            if (state.startsWith("Z")) return "僵尸进程";
+            if (state.startsWith("T")) return "已停止";
+            return state;
         }
-        file.close();
     }
     return "未知";
 }
 
 QString TaskManagerDaemon::getProcessUser(int pid)
 {
-    QFile file(QString("/proc/%1/status").arg(pid));
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("Uid:")) {
-                QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-                if (parts.size() >= 2) {
-                    uid_t uid = parts[1].toUInt();
-                    file.close();
-                    struct passwd *pw = getpwuid(uid);
-                    if (pw) return QString::fromLatin1(pw->pw_name);
-                    return QString::number(uid);
-                }
+    QStringList lines = readProcFileLines(QString("/proc/%1/status").arg(pid));
+    for (const QString &line : lines) {
+        if (line.startsWith("Uid:")) {
+            QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            if (parts.size() >= 2) {
+                uid_t uid = parts[1].toUInt();
+                struct passwd *pw = getpwuid(uid);
+                if (pw) return QString::fromLatin1(pw->pw_name);
+                return QString::number(uid);
             }
         }
-        file.close();
     }
     return "unknown";
 }
@@ -639,18 +694,11 @@ long long TaskManagerDaemon::getProcessUptime(int pid)
 
 int TaskManagerDaemon::getProcessThreadCount(int pid)
 {
-    QFile file(QString("/proc/%1/status").arg(pid));
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("Threads:")) {
-                int count = line.mid(8).trimmed().toInt();
-                file.close();
-                return count;
-            }
+    QStringList lines = readProcFileLines(QString("/proc/%1/status").arg(pid));
+    for (const QString &line : lines) {
+        if (line.startsWith("Threads:")) {
+            return line.mid(8).trimmed().toInt();
         }
-        file.close();
     }
     return 0;
 }
@@ -666,21 +714,15 @@ int TaskManagerDaemon::getProcessHandleCount(int pid)
 
 long TaskManagerDaemon::getProcessMemoryBytes(int pid)
 {
-    QFile file(QString("/proc/%1/status").arg(pid));
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("VmRSS:")) {
-                QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-                if (parts.size() >= 2) {
-                    long kb = parts[1].toLong();
-                    file.close();
-                    return kb * 1024; // kB -> bytes
-                }
+    QStringList lines = readProcFileLines(QString("/proc/%1/status").arg(pid));
+    for (const QString &line : lines) {
+        if (line.startsWith("VmRSS:")) {
+            QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            if (parts.size() >= 2) {
+                long kb = parts[1].toLong();
+                return kb * 1024; // kB -> bytes
             }
         }
-        file.close();
     }
     return 0;
 }
@@ -826,12 +868,28 @@ QString TaskManagerDaemon::findProcessIcon(const QString &name)
             }
         }
 
-        // 递归搜索
-        QDirIterator it("/usr/share/icons",
-                        QStringList() << iconName + ".png" << iconName + ".svg" << iconName + ".xpm",
-                        QDir::Files, QDirIterator::Subdirectories);
-        if (it.hasNext()) {
-            return QString("file://%1").arg(it.next());
+        // 只搜索常见子目录，避免遍历整个 /usr/share/icons（67975个文件）
+        QStringList subDirs = {
+            "hicolor/scalable/apps",
+            "hicolor/48x48/apps",
+            "hicolor/64x64/apps",
+            "hicolor/32x32/apps",
+            "hicolor/128x128/apps",
+            "hicolor/256x256/apps",
+            "Adwaita/scalable/apps",
+            "Adwaita/48x48/apps",
+            "gnome/scalable/apps",
+            "breeze/apps",
+            "Papirus/48x48/apps",
+            "Papirus/64x64/apps",
+        };
+        for (const QString &subDir : subDirs) {
+            QString dirPath = "/usr/share/icons/" + subDir;
+            for (const QString &ext : extensions) {
+                QString iconPath = dirPath + "/" + iconName + ext;
+                if (QFile::exists(iconPath))
+                    return QString("file://%1").arg(iconPath);
+            }
         }
 
         return "";
@@ -1044,42 +1102,32 @@ QString TaskManagerDaemon::getCpuInfo()
     QJsonObject obj;
 
     // 读取 /proc/cpuinfo
-    QFile file("/proc/cpuinfo");
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        QString modelName;
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("model name")) {
-                int colonPos = line.indexOf(':');
-                if (colonPos >= 0) {
-                    modelName = line.mid(colonPos + 1).trimmed();
-                }
+    QStringList cpuinfoLines = readProcFileLines("/proc/cpuinfo");
+    QString modelName;
+    for (const QString &line : cpuinfoLines) {
+        if (line.startsWith("model name")) {
+            int colonPos = line.indexOf(':');
+            if (colonPos >= 0) {
+                modelName = line.mid(colonPos + 1).trimmed();
             }
         }
-        file.close();
-        obj["modelName"] = modelName;
     }
+    obj["modelName"] = modelName;
 
     obj["coreCount"] = m_cpuCoreCount;
     obj["usage"] = m_totalCpuUsage;
 
     // 获取基准速度
-    QFile cpuinfoFile("/proc/cpuinfo");
-    if (cpuinfoFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&cpuinfoFile);
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            if (line.startsWith("cpu MHz")) {
-                int colonPos = line.indexOf(':');
-                if (colonPos >= 0) {
-                    double mhz = line.mid(colonPos + 1).trimmed().toDouble();
-                    obj["speedMHz"] = mhz;
-                }
-                break;
+    QStringList cpuinfoLines2 = readProcFileLines("/proc/cpuinfo");
+    for (const QString &line : cpuinfoLines2) {
+        if (line.startsWith("cpu MHz")) {
+            int colonPos = line.indexOf(':');
+            if (colonPos >= 0) {
+                double mhz = line.mid(colonPos + 1).trimmed().toDouble();
+                obj["speedMHz"] = mhz;
             }
+            break;
         }
-        cpuinfoFile.close();
     }
 
     // 获取缓存信息

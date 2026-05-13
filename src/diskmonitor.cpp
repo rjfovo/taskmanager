@@ -170,8 +170,12 @@ void DiskMonitor::readDiskStats()
     QTextStream in(&file);
     QHash<QString, QPair<long long, long long>> currentStats;
 
-    while (!in.atEnd()) {
+    // /proc files have size 0, so atEnd() returns true immediately.
+    // Use readLine() and check for null string instead.
+    while (true) {
         QString line = in.readLine();
+        if (line.isNull()) // end of file for /proc files
+            break;
         QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
         if (parts.size() < 14)
             continue;

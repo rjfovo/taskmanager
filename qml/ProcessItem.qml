@@ -143,20 +143,30 @@ Rectangle {
             font.bold: true
         }
 
-        // 内存 - 只显示百分比
+        // 内存 - 显示实际占用值（自动 MB/GB/TB/PB）
         Label {
             x: xMemory - xName
             y: 0
             width: colMemory
             height: parent.height
             verticalAlignment: Text.AlignVCenter
-            text: (processData ? processData.memoryUsage : 0).toFixed(1) + "%"
+            text: {
+                if (!processData) return "0.0 MB"
+                var bytes = processData.memoryBytes || 0
+                var tb = bytes / 1099511627776
+                if (tb >= 1.0) return tb.toFixed(1) + " TB"
+                var gb = bytes / 1073741824
+                if (gb >= 1.0) return gb.toFixed(1) + " GB"
+                var mb = bytes / 1048576
+                if (mb < 0.1) return "0.0 MB"
+                return mb.toFixed(1) + " MB"
+            }
             color: FishUI.Theme.greenColor
             font.pixelSize: 11
             font.bold: true
         }
 
-        // 磁盘 - 只显示速度
+        // 磁盘 - 自动 B/KB/MB/GB/TB/s
         Label {
             x: xDisk - xName
             y: 0
@@ -164,17 +174,21 @@ Rectangle {
             height: parent.height
             verticalAlignment: Text.AlignVCenter
             text: {
-                if (!processData) return "0 B/s"
+                if (!processData) return "0.0 MB/s"
                 var val = processData.diskReadSpeed || 0
-                if (val < 1024) return val.toFixed(1) + " B/s"
-                if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                return (val / 1048576).toFixed(1) + " MB/s"
+                var tb = val / 1099511627776
+                if (tb >= 1.0) return tb.toFixed(1) + " TB/s"
+                var gb = val / 1073741824
+                if (gb >= 1.0) return gb.toFixed(1) + " GB/s"
+                var mb = val / 1048576
+                if (mb < 0.1) return "0.0 MB/s"
+                return mb.toFixed(1) + " MB/s"
             }
             color: FishUI.Theme.orangeColor
             font.pixelSize: 11
         }
 
-        // 网络 - 只显示速度
+        // 网络 - 自动 Mbps/Gbps
         Label {
             x: xNetwork - xName
             y: 0
@@ -182,11 +196,14 @@ Rectangle {
             height: parent.height
             verticalAlignment: Text.AlignVCenter
             text: {
-                if (!processData) return "0 B/s"
+                if (!processData) return "0.0 Mbps"
                 var val = processData.networkDownloadSpeed || 0
-                if (val < 1024) return val.toFixed(1) + " B/s"
-                if (val < 1048576) return (val / 1024).toFixed(1) + " KB/s"
-                return (val / 1048576).toFixed(1) + " MB/s"
+                // 1 MB/s = 8 Mbps
+                var gbps = (val / 1073741824) * 8
+                if (gbps >= 1.0) return gbps.toFixed(1) + " Gbps"
+                var mbps = (val / 1048576) * 8
+                if (mbps < 0.1) return "0.0 Mbps"
+                return mbps.toFixed(1) + " Mbps"
             }
             color: FishUI.Theme.purpleColor
             font.pixelSize: 11

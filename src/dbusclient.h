@@ -68,6 +68,9 @@ public:
     int totalThreadCount() const { return m_totalThreadCount; }
     int totalHandleCount() const { return m_totalHandleCount; }
 
+    // 排序
+    Q_INVOKABLE void sortByColumn(const QString &column, bool ascending);
+
     // 获取历史数据（供 QML 调用）
     Q_INVOKABLE QString getCpuHistory();
     Q_INVOKABLE QString getPerCpuUsage();
@@ -127,6 +130,10 @@ private:
     double m_totalNetworkUploadSpeed = 0.0;
     int m_totalThreadCount = 0;
     int m_totalHandleCount = 0;
+
+    // 排序状态（刷新后重新应用）
+    QString m_sortColumn = "cpu";
+    bool m_sortAscending = false;
 
     // 调用 D-Bus 方法
     QString callMethod(const QString &method);

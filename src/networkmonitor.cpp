@@ -30,8 +30,13 @@ void NetworkMonitor::readNetworkStats()
     long long totalRx = 0;
     long long totalTx = 0;
 
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
+    // /proc files have size 0, so atEnd() returns true immediately.
+    // Use readLine() and check for null string instead.
+    while (true) {
+        QString line = in.readLine();
+        if (line.isNull()) // end of file for /proc files
+            break;
+        line = line.trimmed();
         QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
         if (parts.size() < 10)
             continue;

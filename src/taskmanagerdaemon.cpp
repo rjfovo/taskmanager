@@ -49,10 +49,10 @@ TaskManagerDaemon::TaskManagerDaemon(QObject *parent)
     // 初始化每个核心的 CPU 时间
     m_prevPerCpuTimes.resize(m_cpuCoreCount);
 
-    // 创建定时器，每5秒刷新一次（减少CPU占用）
+    // 创建定时器，每1秒刷新一次
     m_refreshTimer = new QTimer(this);
     connect(m_refreshTimer, &QTimer::timeout, this, &TaskManagerDaemon::refreshAll);
-    m_refreshTimer->start(5000);
+    m_refreshTimer->start(1000);
 
     // 立即刷新一次
     refreshAll();
@@ -98,13 +98,13 @@ void TaskManagerDaemon::refreshAll()
     m_totalThreadCount = 0;
     m_totalHandleCount = 0;
 
-    // 使用 ps 命令获取进程列表（%cpu 已经由 ps 计算好）
-    // 使用 comm 列（进程名）而不是 args，避免解析复杂命令行
+    // 使用 ps 命令获取进程列表（使用 rss 列获取内存，comm 列获取进程名）
+    // CPU 占用使用 /proc/[pid]/stat 手动计算瞬时值，避免 ps 的 %cpu 是生命周期平均值
     QProcess psProcess;
     psProcess.start("ps", QStringList()
-        << "-eo" << "pid,user,s,%cpu,rss,comm"
+        << "-eo" << "pid,user,s,rss,comm"
         << "--no-headers"
-        << "--sort=-%cpu");
+        << "--sort=-pid");
     psProcess.waitForFinished(5000);
     QString psOutput = QString::fromUtf8(psProcess.readAllStandardOutput());
 
@@ -129,8 +129,8 @@ void TaskManagerDaemon::refreshAll()
 
         // 使用 QRegularExpression 分割空白字符
         QStringList parts = trimmed.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-        if (parts.size() < 6) {
-            qWarning() << "ps line parse failed (need 6 fields, got" << parts.size() << "):" << trimmed;
+        if (parts.size() < 5) {
+            qWarning() << "ps line parse failed (need 5 fields, got" << parts.size() << "):" << trimmed;
             continue;
         }
 
@@ -145,10 +145,12 @@ void TaskManagerDaemon::refreshAll()
         info.pid = pid;
         info.user = parts[1];
         info.status = parts[2];
-        info.cpuUsage = parts[3].toDouble();
 
-        // 使用 comm 列（第6列）作为进程名
-        info.name = parts[5];
+        // 使用 /proc/[pid]/stat 手动计算瞬时 CPU 占用
+        info.cpuUsage = calculateCpuUsage(pid);
+
+        // 使用 comm 列（第5列）作为进程名
+        info.name = parts[4];
         if (info.name.isEmpty()) {
             info.name = getProcessName(pid);
         }
@@ -164,7 +166,7 @@ void TaskManagerDaemon::refreshAll()
         // 2. 内存 RSS > 10MB 的进程（RSS 列是 kB）
         // 3. 用户进程优先读取详细信息
         // 4. 最多读取 MAX_DETAIL_PROCESSES 个
-        long long rssBytes = parts[4].toLongLong() * 1024;
+        long long rssBytes = parts[3].toLongLong() * 1024;
         bool needsDetails = (info.cpuUsage > 0.1 || rssBytes > 10 * 1024 * 1024 || info.isUserProcess);
         bool readDetails = needsDetails && (detailProcessCount < MAX_DETAIL_PROCESSES);
 
@@ -198,8 +200,8 @@ void TaskManagerDaemon::refreshAll()
             // 总是保存 prev 值，即使为 0，这样后续才能计算速度
             if (m_prevDiskIO.contains(pid)) {
                 auto prev = m_prevDiskIO[pid];
-                info.diskReadSpeed = (readBytes - prev.first) / 5.0;
-                info.diskWriteSpeed = (writeBytes - prev.second) / 5.0;
+                info.diskReadSpeed = (readBytes - prev.first) / 1.0;
+                info.diskWriteSpeed = (writeBytes - prev.second) / 1.0;
                 if (info.diskReadSpeed < 0) info.diskReadSpeed = 0;
                 if (info.diskWriteSpeed < 0) info.diskWriteSpeed = 0;
             }
@@ -236,7 +238,7 @@ void TaskManagerDaemon::refreshAll()
         } else {
             // 对于非详细进程，只保留基本数据
             // 内存从 ps 的 RSS 列获取（第4列）
-            info.memoryBytes = parts[4].toLongLong() * 1024; // RSS 是 kB
+            info.memoryBytes = parts[3].toLongLong() * 1024; // RSS 是 kB
             info.memoryUsage = calculateMemoryUsage(info.memoryBytes);
             info.diskReadSpeed = 0.0;
             info.diskWriteSpeed = 0.0;
@@ -464,8 +466,8 @@ void TaskManagerDaemon::readProcDiskStats()
             auto prev = m_prevDiskStats[key];
             long long sectorDiff = sectorsRead - prev.first;
             long long writeSectorDiff = sectorsWritten - prev.second;
-            readSpeed = sectorDiff * 512.0 / 5.0; // 5秒间隔
-            writeSpeed = writeSectorDiff * 512.0 / 5.0;
+            readSpeed = sectorDiff * 512.0 / 1.0; // 1秒间隔
+            writeSpeed = writeSectorDiff * 512.0 / 1.0; // 1秒间隔
             m_totalDiskReadSpeed += readSpeed;
             m_totalDiskWriteSpeed += writeSpeed;
         }
@@ -572,14 +574,14 @@ void TaskManagerDaemon::readProcNetStats()
         long long rxBytes = parts[0].toLongLong();
         long long txBytes = parts[8].toLongLong();
 
-        // 计算速度 (5秒间隔)
+        // 计算速度 (1秒间隔)
         double ifaceDownloadSpeed = 0.0, ifaceUploadSpeed = 0.0;
         if (m_prevNetStats.contains(iface)) {
             auto prev = m_prevNetStats[iface];
             long long rxDiff = rxBytes - prev.first;
             long long txDiff = txBytes - prev.second;
-            ifaceDownloadSpeed = rxDiff / 5.0;
-            ifaceUploadSpeed = txDiff / 5.0;
+            ifaceDownloadSpeed = rxDiff / 1.0;
+            ifaceUploadSpeed = txDiff / 1.0;
             m_totalNetworkDownloadSpeed += ifaceDownloadSpeed;
             m_totalNetworkUploadSpeed += ifaceUploadSpeed;
         }
@@ -742,27 +744,47 @@ double TaskManagerDaemon::calculateCpuUsage(int pid)
     QString after = content.mid(closeParen + 2);
     QStringList fields = after.split(' ');
 
-    // 第13和14个字段是 utime 和 stime
-    if (fields.size() < 14) return 0.0;
+    // 第14和15个字段是 utime 和 stime（从0开始索引）
+    // /proc/[pid]/stat 格式: pid comm state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime ...
+    if (fields.size() < 15) return 0.0;
 
-    long long utime = fields[11].toLongLong();
-    long long stime = fields[12].toLongLong();
+    long long utime = fields[13].toLongLong();
+    long long stime = fields[14].toLongLong();
     long long total = utime + stime;
 
-    if (m_prevCpuTimes.contains(pid)) {
-        auto prev = m_prevCpuTimes[pid];
-        long long diff = total - prev.first;
-        // 使用系统总 CPU 时间差来计算百分比
-        if (m_prevTotalCpuTime > 0) {
-            long long systemDiff = m_prevTotalCpuTime - prev.second;
-            if (systemDiff > 0) {
-                m_prevCpuTimes[pid] = qMakePair(total, m_prevTotalCpuTime);
-                return 100.0 * diff / systemDiff;
+    // 读取当前系统总 CPU 时间（从 /proc/stat 读取）
+    long long currentSystemTime = 0;
+    QFile statFile("/proc/stat");
+    if (statFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QString firstLine = QString::fromUtf8(statFile.readLine());
+        statFile.close();
+        if (firstLine.startsWith("cpu ")) {
+            QStringList parts = firstLine.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            if (parts.size() >= 5) {
+                long long user = parts[1].toLongLong();
+                long long nice = parts[2].toLongLong();
+                long long system = parts[3].toLongLong();
+                long long idle = parts[4].toLongLong();
+                long long iowait = parts.size() > 5 ? parts[5].toLongLong() : 0;
+                long long irq = parts.size() > 6 ? parts[6].toLongLong() : 0;
+                long long softirq = parts.size() > 7 ? parts[7].toLongLong() : 0;
+                long long steal = parts.size() > 8 ? parts[8].toLongLong() : 0;
+                currentSystemTime = user + nice + system + idle + iowait + irq + softirq + steal;
             }
         }
     }
 
-    m_prevCpuTimes[pid] = qMakePair(total, m_prevTotalCpuTime);
+    if (m_prevCpuTimes.contains(pid)) {
+        auto prev = m_prevCpuTimes[pid];
+        long long diff = total - prev.first;
+        long long systemDiff = currentSystemTime - prev.second;
+        if (systemDiff > 0) {
+            m_prevCpuTimes[pid] = qMakePair(total, currentSystemTime);
+            return 100.0 * diff / systemDiff;
+        }
+    }
+
+    m_prevCpuTimes[pid] = qMakePair(total, currentSystemTime);
     return 0.0;
 }
 

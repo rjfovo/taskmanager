@@ -50,6 +50,14 @@ Rectangle {
         ColorAnimation { duration: 100 }
     }
 
+    // 根据占用值返回颜色（正常→黄→橙→红）
+    function usageColor(value, thresholdYellow, thresholdOrange, thresholdRed) {
+        if (value >= thresholdRed) return "#E53935"  // 红色
+        if (value >= thresholdOrange) return "#FB8C00"  // 橙色
+        if (value >= thresholdYellow) return "#FDD835"  // 黄色
+        return FishUI.Theme.textColor  // 正常色
+    }
+
     // 使用精确 x 坐标定位每个字段
     Item {
         anchors.fill: parent
@@ -130,7 +138,7 @@ Rectangle {
             font.pixelSize: 11
         }
 
-        // CPU - 只显示百分比，去掉进度条
+        // CPU - 颜色随占用变化
         Label {
             x: xCpu - xName
             y: 0
@@ -138,12 +146,12 @@ Rectangle {
             height: parent.height
             verticalAlignment: Text.AlignVCenter
             text: (processData ? processData.cpuUsage : 0).toFixed(1) + "%"
-            color: FishUI.Theme.blueColor
+            color: usageColor(processData ? processData.cpuUsage : 0, 30, 60, 90)
             font.pixelSize: 11
             font.bold: true
         }
 
-        // 内存 - 显示实际占用值（自动 MB/GB/TB/PB）
+        // 内存 - 颜色随占用变化
         Label {
             x: xMemory - xName
             y: 0
@@ -161,12 +169,12 @@ Rectangle {
                 if (mb < 0.1) return "0.0 MB"
                 return mb.toFixed(1) + " MB"
             }
-            color: FishUI.Theme.greenColor
+            color: usageColor(processData ? processData.memoryUsage : 0, 30, 60, 90)
             font.pixelSize: 11
             font.bold: true
         }
 
-        // 磁盘 - 自动 B/KB/MB/GB/TB/s
+        // 磁盘 - 颜色随占用变化
         Label {
             x: xDisk - xName
             y: 0
@@ -184,11 +192,11 @@ Rectangle {
                 if (mb < 0.1) return "0.0 MB/s"
                 return mb.toFixed(1) + " MB/s"
             }
-            color: FishUI.Theme.orangeColor
+            color: usageColor(processData ? (processData.diskReadSpeed + processData.diskWriteSpeed) / 1048576 : 0, 10, 50, 100)
             font.pixelSize: 11
         }
 
-        // 网络 - 自动 Mbps/Gbps
+        // 网络 - 颜色随占用变化
         Label {
             x: xNetwork - xName
             y: 0
@@ -198,14 +206,13 @@ Rectangle {
             text: {
                 if (!processData) return "0.0 Mbps"
                 var val = processData.networkDownloadSpeed || 0
-                // 1 MB/s = 8 Mbps
                 var gbps = (val / 1073741824) * 8
                 if (gbps >= 1.0) return gbps.toFixed(1) + " Gbps"
                 var mbps = (val / 1048576) * 8
                 if (mbps < 0.1) return "0.0 Mbps"
                 return mbps.toFixed(1) + " Mbps"
             }
-            color: FishUI.Theme.purpleColor
+            color: usageColor(processData ? (processData.networkDownloadSpeed + processData.networkUploadSpeed) / 1048576 : 0, 1, 5, 10)
             font.pixelSize: 11
         }
 

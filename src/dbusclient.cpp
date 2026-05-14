@@ -25,10 +25,10 @@ DBusClient::DBusClient(QObject *parent)
                     << "sudo systemctl start taskmanagerd";
     }
 
-    // 每2秒刷新一次数据
+    // 每1.5秒刷新一次数据
     m_refreshTimer = new QTimer(this);
     connect(m_refreshTimer, &QTimer::timeout, this, &DBusClient::refreshData);
-    m_refreshTimer->start(2000);
+    m_refreshTimer->start(1500);
 
     // 立即刷新一次
     refreshData();
